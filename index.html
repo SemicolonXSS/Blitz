@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Blitz Casino</title>
+<!-- Blitz Casino expanded edition: existing design preserved -->
 <style>
 :root{
   --felt:#0b3d2e; --felt2:#0f5138; --gold:#e8c468; --gold-dim:#a8863f;
@@ -134,6 +135,11 @@ footer{text-align:center;font-size:.7rem;color:var(--gold-dim);margin-top:24px}
 }
 .bonus-box strong{color:var(--gold)}
 
+
+.profile-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin:10px 0}
+.stat-card{padding:10px;border:1px solid rgba(232,196,104,.35);border-radius:8px;background:rgba(0,0,0,.2);text-align:center;font-size:.78rem}.stat-card strong{display:block;color:var(--gold);font-size:1rem;margin-top:3px}
+.history-item{padding:8px 0;border-bottom:1px solid rgba(232,196,104,.15);font-size:.78rem}.win{color:#9fe3a5}.loss{color:#ffb4b4}
+
 @media(max-width:480px){
   body{padding-left:9px;padding-right:9px}
   .table{padding:18px 11px}
@@ -164,6 +170,7 @@ footer{text-align:center;font-size:.7rem;color:var(--gold-dim);margin-top:24px}
     <input id="passwordInput" type="password" autocomplete="current-password" placeholder="비밀번호 (6자 이상)">
     <input id="passwordConfirmInput" type="password" autocomplete="new-password" placeholder="비밀번호 확인" style="display:none">
     <button class="act" id="authButton">로그인</button>
+    <button class="ghost" id="googleButton" type="button">🌐 Google로 로그인</button>
   </div>
 
   <div class="auth-error" id="authError"></div>
@@ -192,6 +199,19 @@ footer{text-align:center;font-size:.7rem;color:var(--gold-dim);margin-top:24px}
     · 다음 로그인 보상은 <strong id="nextBonusText">-</strong>칩
   </div>
 </div>
+
+<section class="auth-card" id="dashboard" style="display:none">
+  <h2>👑 내 카지노</h2>
+  <div class="row">
+    <input id="nicknameInput" maxlength="12" placeholder="닉네임 (최대 12자)">
+    <button class="act" id="saveProfileBtn">프로필 저장</button>
+  </div>
+  <div class="bonus-box">🏷️ <strong id="levelText">Lv.1</strong> · XP <strong id="xpText">0</strong> · VIP <strong id="vipText">Bronze</strong> · 칭호 <strong id="titleText">초보자</strong></div>
+  <div class="row">
+    <button class="ghost" id="statsBtn">📊 통계</button><button class="ghost" id="historyBtn">📜 기록</button><button class="ghost" id="achBtn">🏆 업적</button><button class="ghost" id="missionBtn">📋 미션</button><button class="ghost" id="leaderBtn">🌎 순위</button><button class="ghost" id="wheelBtn">🎡 럭키휠</button><button class="ghost" id="vaultBtn">🏦 금고</button>
+  </div>
+  <div id="dashboardPanel" class="rules show"></div>
+</section>
 
 <div class="game-area locked" id="gameArea">
 <nav id="tabs">
@@ -295,11 +315,12 @@ footer{text-align:center;font-size:.7rem;color:var(--gold-dim);margin-top:24px}
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
 import {
   getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword,
-  signOut, onAuthStateChanged
+  signOut, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, updateProfile
 } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js";
 import {
-  getDatabase, ref, get, set, update, runTransaction
+  getDatabase, ref, get, set, update, runTransaction, onValue, push, onDisconnect, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-database.js";
+import { getAnalytics, logEvent } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-analytics.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyBreTSe1m0-xlbF4aupnU5isRZCihR25IE",
@@ -315,6 +336,8 @@ const firebaseConfig = {
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
 const db = getDatabase(app);
+const analytics = getAnalytics(app);
+const googleProvider = new GoogleAuthProvider();
 
 const authCard = document.getElementById('authCard');
 const accountInfo = document.getElementById('accountInfo');
@@ -519,6 +542,7 @@ async function changeBalance(delta){
 
   if(!result.committed) return false;
   balance = Number(result.snapshot.val()?.balance)||0;
+  if(currentUid && profile){ profile.bestBalance=Math.max(profile.bestBalance||0,balance); saveProfile().catch(()=>{}); }
   renderWallet();
   return true;
 }
@@ -533,6 +557,7 @@ onAuthStateChanged(auth, async user=>{
     accountInfo.classList.remove('show');
     gameArea.classList.remove('locked');
     gameArea.style.display='none';
+    dashboard.style.display='none';
     statusEl.textContent='로그인하면 Firebase에 칩이 저장됩니다.';
     return;
   }
@@ -543,11 +568,59 @@ onAuthStateChanged(auth, async user=>{
     gameArea.style.display='block';
     statusEl.textContent='Firebase에 계정 정보를 불러오는 중...';
     await loadAndGiveDailyBonus(user);
+    await loadProfile(); await loadHistory(); await setPresence(user);
+    document.getElementById('nicknameInput').value=profile.nickname||''; dashboard.style.display='block'; renderDashboard('stats'); await syncLeaderboard();
   }catch(e){
     console.error(e);
     statusEl.textContent='Firebase 데이터 처리 중 오류가 발생했습니다.';
   }
 });
+
+/* EXPANDED BLITZ CASINO SYSTEM */
+const dashboard=document.getElementById('dashboard'), dashboardPanel=document.getElementById('dashboardPanel');
+let profile={nickname:'',xp:0,level:1,totalGames:0,wins:0,losses:0,totalWon:0,totalLost:0,bestBalance:0,maxStreak:0,achievements:{},missions:{},vault:0,tickets:0};
+let history=[];
+const achievements=[['firstGame','🎰 첫 게임','게임 1회 플레이'],['firstWin','🍀 첫 승리','첫 승리 달성'],['rich','💰 부자','10,000칩 보유'],['diamond','💎 거부','100,000칩 보유'],['games100','🎮 게임광','100회 플레이'],['streak5','🔥 연승왕','5연승'],['slot100','🎰 슬롯 마스터','슬롯 100회'],['allGames','🃏🎡🎲 올 라운더','모든 게임 플레이']];
+const gameCounts={slot:0,blackjack:0,roulette:0,dice:0}; let winStreak=0;
+function userRef(path=''){return ref(db,`profiles/${currentUid}${path?'/'+path:''}`)}
+function levelFromXp(xp){return Math.max(1,Math.floor(Math.sqrt(xp/100))+1)}
+function vipFromLevel(l){return l>=30?'Diamond':l>=20?'Platinum':l>=10?'Gold':l>=5?'Silver':'Bronze'}
+function grantXp(n){profile.xp=(profile.xp||0)+n;profile.level=levelFromXp(profile.xp);}
+async function saveProfile(){if(!currentUid)return;await set(userRef(),{...profile,updatedAt:Date.now()});}
+async function loadProfile(){const snap=await get(userRef());if(snap.exists())profile={...profile,...snap.val()};else await saveProfile();}
+async function loadHistory(){const snap=await get(ref(db,`history/${currentUid}`));history=snap.exists()?Object.values(snap.val()).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)).slice(0,50):[]}
+async function recordGame(game,result,delta,bet){
+  if(!currentUid)return;
+  profile.totalGames=(profile.totalGames||0)+1; gameCounts[game]=(gameCounts[game]||0)+1;
+  const win=delta>0; if(win){profile.wins=(profile.wins||0)+1;winStreak++;profile.maxStreak=Math.max(profile.maxStreak||0,winStreak);profile.totalWon=(profile.totalWon||0)+delta}else{profile.losses=(profile.losses||0)+1;winStreak=0;profile.totalLost=(profile.totalLost||0)+Math.max(0,-delta)}
+  grantXp(Math.max(5,Math.floor(bet/10)+(win?20:5))); profile.bestBalance=Math.max(profile.bestBalance||0,balance);
+  const item={game,result,delta,bet,balanceAfter:balance,createdAt:Date.now()}; const rr=push(ref(db,`history/${currentUid}`));await set(rr,item);history.unshift(item);history=history.slice(0,50);await saveProfile();await updateAchievements();logEvent(analytics,'game_played',{game,result:win?'win':'loss'});
+}
+async function updateAchievements(){
+  const a=profile.achievements||{}; const checks={firstGame:profile.totalGames>=1,firstWin:profile.wins>=1,rich:balance>=10000,diamond:balance>=100000,games100:profile.totalGames>=100,streak5:profile.maxStreak>=5,slot100:(gameCounts.slot||0)>=100,allGames:['slot','blackjack','roulette','dice'].every(g=>(gameCounts[g]||0)>0)};
+  for(const [id,ok] of Object.entries(checks))if(ok&&!a[id]){a[id]=Date.now();await changeBalance(100);statusEl.textContent='🏆 업적 달성! +100칩';} profile.achievements=a;await saveProfile();
+}
+function renderDashboard(mode='stats'){
+  const lv=levelFromXp(profile.xp||0),vip=vipFromLevel(lv);profile.level=lv;document.getElementById('levelText').textContent=`Lv.${lv}`;document.getElementById('xpText').textContent=(profile.xp||0).toLocaleString();document.getElementById('vipText').textContent=vip;document.getElementById('titleText').textContent=lv>=30?'카지노 마스터':lv>=20?'다이아 헌터':lv>=10?'행운의 손':'초보자';
+  if(mode==='stats')dashboardPanel.innerHTML=`<div class="profile-grid"><div class="stat-card">총 게임<strong>${profile.totalGames||0}</strong></div><div class="stat-card">승리<strong>${profile.wins||0}</strong></div><div class="stat-card">승률<strong>${profile.totalGames?Math.round(profile.wins/profile.totalGames*100):0}%</strong></div><div class="stat-card">최고 칩<strong>${(profile.bestBalance||balance).toLocaleString()}</strong></div><div class="stat-card">최대 연승<strong>${profile.maxStreak||0}</strong></div><div class="stat-card">티켓<strong>${profile.tickets||0}</strong></div></div>`;
+  if(mode==='history')dashboardPanel.innerHTML='<b>📜 최근 게임</b>'+ (history.length?history.slice(0,15).map(x=>`<div class="history-item"><b>${x.game}</b> · ${x.result} · <span class="${x.delta>=0?'win':'loss'}">${x.delta>=0?'+':''}${x.delta.toLocaleString()}</span> · ${new Date(x.createdAt).toLocaleString()}</div>`).join(''):'<div class="history-item">기록이 없습니다.</div>');
+  if(mode==='ach')dashboardPanel.innerHTML='<b>🏆 업적</b>'+achievements.map(a=>`<div class="history-item">${profile.achievements?.[a[0]]?'✅':'🔒'} ${a[1]} — ${a[2]}</div>`).join('');
+  if(mode==='mission')dashboardPanel.innerHTML=`<b>📋 오늘의 미션</b><div class="history-item">🎰 게임 5회 플레이 · ${(profile.totalGames||0)%5}/5 · 보상 300칩</div><div class="history-item">🍀 1회 승리 · ${Math.min(1,profile.wins||0)}/1 · 보상 200칩</div><div class="history-item">🔥 3연승 · ${Math.min(3,profile.maxStreak||0)}/3 · 보상 500칩</div>`;
+  if(mode==='leader')loadLeaderboard();
+  if(mode==='wheel')dashboardPanel.innerHTML=`<b>🎡 오늘의 럭키휠</b><div class="history-item">오늘은 무료 1회!<br><button class="act" id="spinLucky">SPIN</button></div>`;
+  if(mode==='vault')dashboardPanel.innerHTML=`<b>🏦 개인 금고</b><div class="history-item">보관 칩: <strong>${(profile.vault||0).toLocaleString()}</strong></div><div class="row"><input id="vaultAmt" type="number" min="1" value="100"><button class="act" id="vaultDeposit">입금</button><button class="ghost" id="vaultWithdraw">출금</button></div>`;
+  if(mode==='wheel')document.getElementById('spinLucky').onclick=async()=>{const rewards=[100,200,300,500,1000,2000,5000];const r=rewards[Math.floor(Math.random()*rewards.length)];await changeBalance(r);profile.tickets=(profile.tickets||0)+1;await saveProfile();dashboardPanel.innerHTML=`🎉 럭키휠 결과: <strong>+${r.toLocaleString()}칩</strong>`;};
+  if(mode==='vault'){document.getElementById('vaultDeposit').onclick=async()=>{const n=+document.getElementById('vaultAmt').value;if(n>0&&n<=balance){await changeBalance(-n);profile.vault=(profile.vault||0)+n;await saveProfile();renderDashboard('vault')}};document.getElementById('vaultWithdraw').onclick=async()=>{const n=+document.getElementById('vaultAmt').value;if(n>0&&n<=profile.vault){profile.vault-=n;await changeBalance(n);await saveProfile();renderDashboard('vault')}}}
+}
+async function loadLeaderboard(){const snap=await get(ref(db,'leaderboard'));let arr=snap.exists()?Object.values(snap.val()):[];arr=arr.sort((a,b)=>(b.balance||0)-(a.balance||0)).slice(0,10);dashboardPanel.innerHTML='<b>🌎 칩 리더보드 TOP 10</b>'+arr.map((x,i)=>`<div class="history-item">${i+1}. ${x.nickname||'플레이어'} — ${(x.balance||0).toLocaleString()}칩</div>`).join('')||'<div>아직 기록이 없습니다.</div>';}
+async function syncLeaderboard(){if(!currentUid)return;await set(ref(db,`leaderboard/${currentUid}`),{uid:currentUid,nickname:profile.nickname||userNameEl.textContent,balance,updatedAt:Date.now()})}
+document.getElementById('saveProfileBtn').onclick=async()=>{const n=document.getElementById('nicknameInput').value.trim();if(n){profile.nickname=n;userNameEl.textContent=n;await saveProfile();await syncLeaderboard();statusEl.textContent='프로필이 저장되었습니다.'}};
+[['statsBtn','stats'],['historyBtn','history'],['achBtn','ach'],['missionBtn','mission'],['leaderBtn','leader'],['wheelBtn','wheel'],['vaultBtn','vault']].forEach(([id,m])=>document.getElementById(id).onclick=()=>renderDashboard(m));
+
+document.getElementById('googleButton').onclick=async()=>{try{await signInWithPopup(auth,googleProvider);logEvent(analytics,'login',{method:'google'})}catch(e){authError.textContent=firebaseErrorMessage(e)}};
+
+/* presence */
+async function setPresence(user){const pr=ref(db,`presence/${user.uid}`);await onDisconnect(pr).set({online:false,lastChanged:serverTimestamp()});await set(pr,{online:true,lastChanged:serverTimestamp()});}
 
 /* tabs */
 document.getElementById('tabs').addEventListener('click',e=>{
@@ -597,7 +670,7 @@ document.getElementById('slotSpin').onclick=async()=>{
     payout=Math.floor(bet*1.5);m='페어 매치! 1.5배 지급.';
   }
   if(payout>0)await changeBalance(payout);
-  document.getElementById('slotMsg').textContent=m+(payout>0?` (+${payout})`:` (-${bet})`);
+  document.getElementById('slotMsg').textContent=m+(payout>0?` (+${payout})`:` (-${bet})`); await recordGame('slot',res.join(' '),payout-bet,bet); await syncLeaderboard();
 };
 
 /* BLACKJACK */
@@ -659,6 +732,7 @@ async function bjFinish(naturalBJ){
   else{m=`딜러 승리. ${pv} vs ${dv} (-${bjBetAmt})`;}
   if(payout>0)await changeBalance(payout);
   document.getElementById('bjMsg').textContent=m;
+  await recordGame('blackjack',m,payout-bjBetAmt,bjBetAmt); await syncLeaderboard();
 }
 
 /* ROULETTE */
@@ -697,7 +771,7 @@ document.getElementById('rouSpin').onclick=async()=>{
     else if(choice==='0'){win=isZero;mult=36}
     const payout=win?bet*mult:0;
     if(payout>0)await changeBalance(payout);
-    document.getElementById('rouMsg').textContent=`결과: ${result} (${isZero?'초록':isRed?'빨강':'검정'}) — ${win?`승리! (+${payout})`:`패배 (-${bet})`}`;
+    document.getElementById('rouMsg').textContent=`결과: ${result} (${isZero?'초록':isRed?'빨강':'검정'}) — ${win?`승리! (+${payout})`:`패배 (-${bet})`}`; await recordGame('roulette',String(result),payout-bet,bet); await syncLeaderboard();
   },3600);
 };
 
@@ -720,9 +794,9 @@ document.getElementById('diceRoll').onclick=async()=>{
   if(point===null){
     if(sum===7||sum===11){
       await changeBalance(bet*2);
-      msgEl.textContent=`${a}+${b}=${sum} — 승리! (+${bet*2})`;
+      msgEl.textContent=`${a}+${b}=${sum} — 승리! (+${bet*2})`; await recordGame('dice',String(sum),bet,bet); await syncLeaderboard();
     }else if(sum===2||sum===3||sum===12){
-      msgEl.textContent=`${a}+${b}=${sum} — 크랩스! 패배. (-${bet})`;
+      msgEl.textContent=`${a}+${b}=${sum} — 크랩스! 패배. (-${bet})`; await recordGame('dice',String(sum),-bet,bet); await syncLeaderboard();
     }else{
       point=sum;
       msgEl.textContent=`${a}+${b}=${sum} — 포인트는 ${sum}. 7이 나오기 전에 ${sum}을 다시 굴리세요.`;
@@ -730,10 +804,10 @@ document.getElementById('diceRoll').onclick=async()=>{
   }else{
     if(sum===point){
       await changeBalance(bet*2);
-      msgEl.textContent=`${a}+${b}=${sum} — 포인트 적중! 승리! (+${bet*2})`;
+      msgEl.textContent=`${a}+${b}=${sum} — 포인트 적중! 승리! (+${bet*2})`; await recordGame('dice',String(sum),bet,bet); await syncLeaderboard();
       point=null;
     }else if(sum===7){
-      msgEl.textContent=`${a}+${b}=7 — 세븐아웃! 패배. (-${bet})`;
+      msgEl.textContent=`${a}+${b}=7 — 세븐아웃! 패배. (-${bet})`; await recordGame('dice','7',-bet,bet); await syncLeaderboard();
       point=null;
     }else{
       msgEl.textContent=`${a}+${b}=${sum}. 포인트 ${point} 유지 중, 계속 굴리세요.`;
