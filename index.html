@@ -89,26 +89,27 @@ footer{text-align:center;font-size:.7rem;color:var(--gold-dim);margin-top:24px}
 </header>
 
 <section class="auth-card" id="authCard">
-  <h2>🔐 Blitz Casino 로그인</h2>
-  <div class="auth-tabs">
-    <button id="loginTab" class="active">로그인</button>
-    <button id="signupTab">회원가입</button>
-  </div>
+  <h2>🔐 Formwheel 계정으로 로그인</h2>
   <div class="auth-form">
-    <input id="emailInput" type="email" autocomplete="email" placeholder="이메일">
-    <input id="passwordInput" type="password" autocomplete="current-password" placeholder="비밀번호 (6자 이상)">
-    <input id="passwordConfirmInput" type="password" autocomplete="new-password" placeholder="비밀번호 확인" style="display:none">
-    <button class="act" id="authButton">로그인</button>
-    <button class="ghost" id="googleButton" type="button">🌐 Google로 로그인</button>
+    <button class="act" id="googleButton" type="button" disabled>🌐 Formwheel Google 로그인</button>
+    <a href="https://semicolonxss.github.io/Formwheel/" class="ghost" style="text-align:center;color:inherit">Formwheel 허브 열기</a>
+    <details>
+      <summary>기존 이메일 계정으로 로그인</summary>
+      <form id="emailForm" class="auth-form" style="margin-top:8px">
+        <input id="emailInput" type="email" autocomplete="username" aria-label="기존 계정 이메일" placeholder="이메일" required>
+        <input id="passwordInput" type="password" autocomplete="current-password" aria-label="비밀번호" placeholder="비밀번호" required>
+        <button class="ghost" id="authButton" type="submit" disabled>기존 계정 로그인</button>
+      </form>
+    </details>
   </div>
-  <div class="auth-error" id="authError"></div>
-  <div class="auth-note">계정별로 칩과 연속 로그인 기록이 Firebase에 저장됩니다.<br>처음 로그인하는 날에도 일일 보상이 지급됩니다.</div>
+  <div class="auth-error" id="authError" role="status" aria-live="polite">Formwheel 로그인 확인 중…</div>
+  <div class="auth-note">Formwheel에 로그인했다면 동일한 계정으로 자동 연결됩니다. 별도 Blitz 회원가입은 필요하지 않습니다.<br>기존 계정은 동일한 이메일 로그인으로 이어서 이용할 수 있으며, Blitz 기록은 계정별로 유지됩니다.</div>
 </section>
 
 <div class="login-only" id="accountInfo">
   <div class="bank"><div class="chip"></div><span id="balance">0</span><span style="color:var(--gold-dim);font-size:.85rem;">칩</span></div>
   <div class="cloud-status" id="cloudStatus">Firebase 연결 확인 중...</div>
-  <div class="user-row"><span id="userName" class="user-name"></span><button class="logout-btn" id="logoutBtn">로그아웃</button></div>
+  <div class="user-row"><span id="userName" class="user-name"></span><button class="logout-btn" id="logoutBtn">Formwheel 계정 로그아웃</button><button class="ghost" id="retryAccountBtn" type="button" hidden>기록 다시 연결</button></div>
   <div class="bonus-box">🔥 연속 로그인 <strong id="streakText">0일</strong> · 다음 로그인 보상은 <strong id="nextBonusText">-</strong>칩</div>
 </div>
 
@@ -212,10 +213,10 @@ footer{text-align:center;font-size:.7rem;color:var(--gold-dim);margin-top:24px}
 </div>
 
 <script type="module">
-import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
-import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged, GoogleAuthProvider, signInWithPopup } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-auth.js";
-import { getDatabase, ref, get, set, update, runTransaction, push, onDisconnect, serverTimestamp, query, orderByChild, limitToLast } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-database.js";
-import { getAnalytics, logEvent } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-analytics.js";
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import { getAuth, signInWithEmailAndPassword, signOut, onAuthStateChanged, GoogleAuthProvider, signInWithPopup, setPersistence, browserLocalPersistence } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import { getDatabase, ref, get, set, update, runTransaction, push, onDisconnect, serverTimestamp, query, orderByChild, limitToLast } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
+import { getAnalytics, logEvent } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-analytics.js";
 
 const firebaseConfig = {
   apiKey: "AIzaSyBreTSe1m0-xlbF4aupnU5isRZCihR25IE",
@@ -230,6 +231,10 @@ const firebaseConfig = {
 
 const app = initializeApp(firebaseConfig);
 const auth = getAuth(app);
+// Same default app, origin, API key and local persistence as Formwheel Hub.
+const authPersistenceReady = setPersistence(auth, browserLocalPersistence);
+const authInitializationReady = auth.authStateReady();
+const sharedAuthReady = Promise.all([authPersistenceReady, authInitializationReady]);
 const db = getDatabase(app);
 let analytics = null;
 try{ analytics = getAnalytics(app); }catch(e){ console.warn('analytics off', e); }
@@ -244,12 +249,14 @@ const historyRef = uid => ref(db, `${ROOT}/history/${uid}`);
 
 const $ = id => document.getElementById(id);
 const authCard=$('authCard'), accountInfo=$('accountInfo'), gameArea=$('gameArea'), authButton=$('authButton');
-const loginTab=$('loginTab'), signupTab=$('signupTab'), emailInput=$('emailInput'), passwordInput=$('passwordInput');
-const passwordConfirmInput=$('passwordConfirmInput'), authError=$('authError'), balanceEl=$('balance');
+const emailInput=$('emailInput'), passwordInput=$('passwordInput'), googleButton=$('googleButton');
+const authError=$('authError'), balanceEl=$('balance'), retryAccountBtn=$('retryAccountBtn');
 const statusEl=$('cloudStatus'), userNameEl=$('userName'), streakText=$('streakText'), nextBonusText=$('nextBonusText');
 const dashboard=$('dashboard'), dashboardPanel=$('dashboardPanel');
 
-let authMode='login', balance=0, streak=0, cloudReady=false, currentUid=null;
+let balance=0, streak=0, cloudReady=false, currentUid=null, observedUid, sessionRevision=0, loginBusy=false;
+const memberUid=user=>user&&!user.isAnonymous&&user.email?user.uid:null;
+const currentSession=(uid,revision)=>revision===sessionRevision&&memberUid(auth.currentUser)===uid;
 let profile={nickname:'',xp:0,level:1,totalGames:0,wins:0,losses:0,totalWon:0,totalLost:0,bestBalance:0,maxStreak:0,achievements:{},missions:{},vault:0,tickets:0};
 let history=[];
 const gameCounts={slot:0,blackjack:0,roulette:0,dice:0};
@@ -268,25 +275,14 @@ function renderWallet(){
   streakText.textContent = `${streak}일`;
   nextBonusText.textContent = dailyBonus(streak+1).toLocaleString();
 }
-function setAuthMode(mode){
-  authMode=mode;
-  loginTab.classList.toggle('active',mode==='login');
-  signupTab.classList.toggle('active',mode==='signup');
-  passwordConfirmInput.style.display = mode==='signup'?'block':'none';
-  authButton.textContent = mode==='login'?'로그인':'회원가입';
-  passwordInput.autocomplete = mode==='login'?'current-password':'new-password';
-  authError.textContent='';
-}
-loginTab.onclick=()=>setAuthMode('login');
-signupTab.onclick=()=>setAuthMode('signup');
-
 function firebaseErrorMessage(e){
   const code=e?.code||'';
   const map={
     'auth/invalid-email':'이메일 형식이 올바르지 않습니다.',
     'auth/missing-password':'비밀번호를 입력하세요.',
-    'auth/weak-password':'비밀번호는 6자 이상이어야 합니다.',
-    'auth/email-already-in-use':'이미 가입된 이메일입니다.',
+    'auth/account-exists-with-different-credential':'기존 로그인 방식으로 로그인해 주세요. 다른 UID로 기록을 옮기거나 새 계정을 만들지 않습니다.',
+    'auth/popup-blocked':'팝업이 차단되었습니다. 팝업을 허용하거나 Formwheel 허브에서 먼저 로그인해 주세요.',
+    'auth/network-request-failed':'네트워크 연결을 확인한 후 다시 시도해 주세요.',
     'auth/invalid-credential':'이메일 또는 비밀번호가 올바르지 않습니다.',
     'auth/user-not-found':'가입된 계정을 찾을 수 없습니다.',
     'auth/wrong-password':'비밀번호가 올바르지 않습니다.',
@@ -297,53 +293,60 @@ function firebaseErrorMessage(e){
   return map[code] || `오류가 발생했습니다. (${code||e?.message||'unknown'})`;
 }
 
-authButton.onclick=async()=>{
+// Existing email/password sign-in remains available for legacy Formwheel
+// accounts. New account creation uses Formwheel's normal Google flow.
+function setLoginBusy(busy){loginBusy=busy;authButton.disabled=busy;googleButton.disabled=busy}
+sharedAuthReady.then(()=>{
+  setLoginBusy(false);
+  if(!memberUid(auth.currentUser))authError.textContent=auth.currentUser?.isAnonymous?'게스트 상태입니다. Formwheel 계정으로 로그인해 주세요.':'';
+}).catch(e=>{console.warn('Formwheel auth initialization',e);setLoginBusy(true);authError.textContent='Formwheel 로그인 저장소를 확인해 주세요. 사이트 데이터 저장을 허용하고 다시 불러오세요.';});
+$('emailForm').onsubmit=async e=>{
+  e.preventDefault();if(loginBusy)return;
   const email=emailInput.value.trim(), password=passwordInput.value;
-  authError.textContent='';
-  if(!email||!password){ authError.textContent='이메일과 비밀번호를 입력하세요.'; return; }
+  if(!email||!password){authError.textContent='이메일과 비밀번호를 입력하세요.';return;}
   try{
-    authButton.disabled=true;
-    if(authMode==='signup'){
-      if(password.length<6){ authError.textContent='비밀번호는 6자 이상이어야 합니다.'; return; }
-      if(password!==passwordConfirmInput.value){ authError.textContent='비밀번호가 서로 다릅니다.'; return; }
-      await createUserWithEmailAndPassword(auth,email,password);
-    }else{
-      await signInWithEmailAndPassword(auth,email,password);
-    }
-  }catch(e){ authError.textContent=firebaseErrorMessage(e); }
-  finally{ authButton.disabled=false; }
+    setLoginBusy(true);authError.textContent='';
+    await sharedAuthReady;
+    await signInWithEmailAndPassword(auth,email,password);
+  }catch(e){authError.textContent=firebaseErrorMessage(e);}
+  finally{passwordInput.value='';setLoginBusy(false);}
 };
-$('logoutBtn').onclick=async()=>{ await signOut(auth); };
-$('googleButton').onclick=async()=>{
-  try{ await signInWithPopup(auth,googleProvider); track('login',{method:'google'}); }
-  catch(e){ authError.textContent=firebaseErrorMessage(e); }
+$('logoutBtn').onclick=async()=>{
+  if(!confirm('같은 브라우저의 Formwheel 로그인도 함께 로그아웃됩니다. 계속할까요?'))return;
+  try{await signOut(auth);}catch(e){statusEl.textContent=firebaseErrorMessage(e);}
+};
+googleButton.onclick=async()=>{
+  if(loginBusy)return;
+  try{setLoginBusy(true);authError.textContent='';await sharedAuthReady;await signInWithPopup(auth,googleProvider);track('login',{method:'google'});}
+  catch(e){authError.textContent=firebaseErrorMessage(e);}
+  finally{setLoginBusy(false);}
 };
 
-async function loadAndGiveDailyBonus(user){
+async function loadAndGiveDailyBonus(user,revision){
   let bonusGiven=0, newStreak=1, firstLogin=false;
   const result = await runTransaction(accountRef(user.uid), current=>{
     const now=todayKey();
     if(current===null){
       firstLogin=true; bonusGiven=dailyBonus(1); newStreak=1;
-      return {email:user.email||'',balance:bonusGiven,streak:1,lastLoginDate:now,createdAt:Date.now(),updatedAt:Date.now()};
+      return {balance:bonusGiven,streak:1,lastLoginDate:now,createdAt:Date.now(),updatedAt:Date.now()};
     }
     const oldBalance=Number(current.balance)||0, oldStreak=Number(current.streak)||0, last=current.lastLoginDate||'';
     if(last===now){
       bonusGiven=0; newStreak=Math.max(1,oldStreak);
-      return {...current,email:user.email||current.email||'',balance:oldBalance,streak:newStreak,updatedAt:Date.now()};
+      return {...current,balance:oldBalance,streak:newStreak,updatedAt:Date.now()};
     }
     const gap=last?dateDiff(last,now):999;
     newStreak = gap===1 ? oldStreak+1 : 1;
     bonusGiven=dailyBonus(newStreak);
-    return {...current,email:user.email||current.email||'',balance:oldBalance+bonusGiven,streak:newStreak,lastLoginDate:now,updatedAt:Date.now()};
+    return {...current,balance:oldBalance+bonusGiven,streak:newStreak,lastLoginDate:now,updatedAt:Date.now()};
   });
+  if(!currentSession(user.uid,revision))return false;
   if(!result.committed) throw new Error('데이터 저장에 실패했습니다.');
   const data=result.snapshot.val()||{};
   balance=Number(data.balance)||0;
   streak=Number(data.streak)||1;
-  currentUid=user.uid; cloudReady=true;
   renderWallet();
-  const displayName=user.email||'플레이어';
+  const displayName=user.displayName||'Formwheel 플레이어';
   userNameEl.textContent=displayName;
   if(bonusGiven>0){
     statusEl.textContent = firstLogin
@@ -352,18 +355,20 @@ async function loadAndGiveDailyBonus(user){
   }else{
     statusEl.textContent=`${displayName}님으로 로그인됨 · 오늘의 보상은 이미 지급되었습니다.`;
   }
+  return true;
 }
 
 async function changeBalance(delta){
-  if(!cloudReady||!currentUid) return false;
+  const uid=currentUid, revision=sessionRevision;
+  if(!cloudReady||!uid||!currentSession(uid,revision)) return false;
   try{
-    const result=await runTransaction(accountRef(currentUid), current=>{
+    const result=await runTransaction(accountRef(uid), current=>{
       if(current===null) return current;
       const next=(Number(current.balance)||0)+delta;
       if(next<0) return;
       return {...current,balance:Math.floor(next),updatedAt:Date.now()};
     });
-    if(!result.committed) return false;
+    if(!result.committed||!currentSession(uid,revision)) return false;
     balance=Number(result.snapshot.val()?.balance)||0;
     profile.bestBalance=Math.max(profile.bestBalance||0,balance);
     renderWallet();
@@ -375,57 +380,77 @@ async function changeBalance(delta){
   }
 }
 
-onAuthStateChanged(auth, async user=>{
-  if(!user){
-    cloudReady=false; currentUid=null; balance=0; streak=0;
-    authCard.style.display='block';
-    accountInfo.classList.remove('show');
-    gameArea.style.display='none';
-    dashboard.style.display='none';
-    statusEl.textContent='로그인하면 Firebase에 칩이 저장됩니다.';
-    return;
-  }
+async function connectMember(user, revision){
+  const uid=memberUid(user);
+  if(!uid||!currentSession(uid,revision))return;
+  cloudReady=false;currentUid=uid;
+  authCard.style.display='none';accountInfo.classList.add('show');
+  gameArea.style.display='none';dashboard.style.display='none';
+  retryAccountBtn.hidden=true;userNameEl.textContent=user.displayName||'Formwheel 플레이어';
+  statusEl.textContent='Formwheel 로그인 완료 · Blitz 기록 연결 중…';
   try{
-    authCard.style.display='none';
-    accountInfo.classList.add('show');
-    statusEl.textContent='Firebase에 계정 정보를 불러오는 중...';
-    await loadAndGiveDailyBonus(user);
-    gameArea.style.display='block';
-    await loadProfile();
-    await loadHistory().catch(e=>console.warn(e));
-    setPresence(user).catch(()=>{});
+    await sharedAuthReady;
+    if(!currentSession(uid,revision))return;
+    if(!await loadAndGiveDailyBonus(user,revision)||!currentSession(uid,revision))return;
+    await loadProfile(uid,revision);
+    if(!currentSession(uid,revision))return;
+    await loadHistory(uid,revision).catch(e=>console.warn(e));
+    if(!currentSession(uid,revision))return;
     $('nicknameInput').value=profile.nickname||'';
-    if(profile.nickname) userNameEl.textContent=profile.nickname;
-    dashboard.style.display='block';
+    if(profile.nickname)userNameEl.textContent=profile.nickname;
+    cloudReady=true;gameArea.style.display='block';dashboard.style.display='block';
     renderDashboard('stats');
-    syncLeaderboard();
+    // Do not publish identity or private records to a public leaderboard.
+    setPresence(user).catch(()=>{});
   }catch(e){
     console.error(e);
-    authCard.style.display='block';
-    accountInfo.classList.remove('show');
-    statusEl.textContent='';
-    authError.textContent=`Firebase 데이터 처리 중 오류: ${e?.code||e?.message||e} (규칙 게시 여부를 확인하세요)`;
+    if(!currentSession(uid,revision))return;
+    cloudReady=false;currentUid=null;
+    statusEl.textContent='Formwheel 로그인은 완료됐지만 Blitz 기록을 연결하지 못했습니다. ('+(e?.code||e?.message||'연결 오류')+')';
+    retryAccountBtn.hidden=false;
   }
-});
+}
+retryAccountBtn.onclick=()=>{const user=auth.currentUser,uid=memberUid(user);if(uid)void connectMember(user,++sessionRevision)};
+onAuthStateChanged(auth,user=>{
+  const uid=memberUid(user);
+  if(observedUid===uid)return;
+  const previous=observedUid; observedUid=uid;
+  const revision=++sessionRevision;
+  cloudReady=false;currentUid=null;
+  // Stop the former game's in-flight state on a shared-session sign-out or UID switch.
+  // A fresh document loads only the new UID; nothing is merged between accounts.
+  if(previous){gameArea.style.display='none';dashboard.style.display='none';location.reload();return;}
+  if(!uid){
+    balance=0;streak=0;renderWallet();
+    authCard.style.display='block';accountInfo.classList.remove('show');
+    gameArea.style.display='none';dashboard.style.display='none';
+    retryAccountBtn.hidden=true;
+    authError.textContent=user?.isAnonymous?'게스트 상태입니다. Formwheel 계정으로 로그인해 주세요.':'';
+    return;
+  }
+  void connectMember(user,revision);
+},e=>{authError.textContent=firebaseErrorMessage(e);});
 
 /* PROFILE / HISTORY / LEADERBOARD */
 const achievements=[['firstGame','🎰 첫 게임','게임 1회 플레이'],['firstWin','🍀 첫 승리','첫 승리 달성'],['rich','💰 부자','10,000칩 보유'],['diamond','💎 거부','100,000칩 보유'],['games100','🎮 게임광','100회 플레이'],['streak5','🔥 연승왕','5연승'],['slot100','🎰 슬롯 마스터','슬롯 100회'],['allGames','🃏🎡🎲 올 라운더','모든 게임 플레이']];
 function levelFromXp(xp){return Math.max(1,Math.floor(Math.sqrt(xp/100))+1)}
 function vipFromLevel(l){return l>=30?'Diamond':l>=20?'Platinum':l>=10?'Gold':l>=5?'Silver':'Bronze'}
 function grantXp(n){profile.xp=(profile.xp||0)+n;profile.level=levelFromXp(profile.xp);}
-async function saveProfile(){ if(!currentUid)return; await set(profileRef(currentUid),{...profile,updatedAt:Date.now()}); }
-async function loadProfile(){
-  const snap=await get(profileRef(currentUid));
+async function saveProfile(){ const uid=currentUid,revision=sessionRevision;if(!uid||!currentSession(uid,revision))return;await set(profileRef(uid),{...profile,updatedAt:Date.now()}); }
+async function loadProfile(uid,revision){
+  const snap=await get(profileRef(uid));
+  if(!currentSession(uid,revision))return;
   if(snap.exists()) profile={...profile,...snap.val()};
   else await saveProfile();
 }
-async function loadHistory(){
-  const snap=await get(query(historyRef(currentUid),orderByChild('createdAt'),limitToLast(50)));
+async function loadHistory(uid,revision){
+  const snap=await get(query(historyRef(uid),orderByChild('createdAt'),limitToLast(50)));
+  if(!currentSession(uid,revision))return;
   history=snap.exists()?Object.values(snap.val()).sort((a,b)=>(b.createdAt||0)-(a.createdAt||0)):[];
 }
 async function recordGame(game,result,delta,bet){
   try{
-    if(!currentUid)return;
+    if(!cloudReady||!currentUid||!currentSession(currentUid,sessionRevision))return;
     profile.totalGames=(profile.totalGames||0)+1; gameCounts[game]=(gameCounts[game]||0)+1;
     const win=delta>0;
     if(win){profile.wins=(profile.wins||0)+1;winStreak++;profile.maxStreak=Math.max(profile.maxStreak||0,winStreak);profile.totalWon=(profile.totalWon||0)+delta;}
@@ -454,14 +479,11 @@ async function loadLeaderboard(){
     const snap=await get(query(ref(db,`${ROOT}/leaderboard`),orderByChild('balance'),limitToLast(10)));
     const arr=(snap.exists()?Object.values(snap.val()):[]).sort((a,b)=>(b.balance||0)-(a.balance||0));
     dashboardPanel.innerHTML='<b>🌎 칩 리더보드 TOP 10</b>'+(arr.length?arr.map((x,i)=>`<div class="history-item">${i+1}. ${esc(x.nickname||'플레이어')} — ${(x.balance||0).toLocaleString()}칩</div>`).join(''):'<div class="history-item">아직 기록이 없습니다.</div>');
-  }catch(e){ dashboardPanel.textContent='순위를 불러오지 못했습니다.'; }
+  }catch(e){ dashboardPanel.textContent='공개 순위는 서버 검증 전까지 제공하지 않습니다. 개인 기록은 계정에 유지됩니다.'; }
 }
-async function syncLeaderboard(){
-  if(!currentUid)return;
-  try{
-    await set(ref(db,`${ROOT}/leaderboard/${currentUid}`),{uid:currentUid,nickname:profile.nickname||'플레이어',balance:Math.floor(balance),updatedAt:Date.now()});
-  }catch(e){ console.warn('leaderboard',e); }
-}
+// Legacy leaderboard writes remain disabled: chips and nickname are private
+// client-controlled values, not a server-verified public ranking.
+async function syncLeaderboard(){}
 async function setPresence(user){
   const pr=ref(db,`presence/${user.uid}`);
   await onDisconnect(pr).set({online:false,lastChanged:serverTimestamp()});
